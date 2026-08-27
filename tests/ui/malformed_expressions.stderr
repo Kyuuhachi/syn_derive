@@ -1,0 +1,11 @@
+error: expected an expression
+ --> tests/ui/malformed_expressions.rs:3:13
+  |
+3 |     #[parse(=)]
+  |             ^
+
+error: expected an expression
+ --> tests/ui/malformed_expressions.rs:5:17
+  |
+5 |     #[to_tokens(=)]
+  |                 ^

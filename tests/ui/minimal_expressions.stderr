@@ -1,0 +1,11 @@
+error: unsupported expression; enable syn's features=["full"]
+ --> tests/ui/minimal_expressions.rs:5:13
+  |
+5 |     #[parse(|_| unimplemented!())]
+  |             ^
+
+error: unsupported expression; enable syn's features=["full"]
+ --> tests/ui/minimal_expressions.rs:6:17
+  |
+6 |     #[to_tokens(|_, _| {})]
+  |                 ^

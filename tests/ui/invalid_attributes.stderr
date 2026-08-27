@@ -1,0 +1,11 @@
+error: unrecognized key
+ --> tests/ui/invalid_attributes.rs:3:11
+  |
+3 |     #[syn(first_bad_key)]
+  |           ^^^^^^^^^^^^^
+
+error: unrecognized key
+ --> tests/ui/invalid_attributes.rs:5:11
+  |
+5 |     #[syn(second_bad_key)]
+  |           ^^^^^^^^^^^^^^

@@ -99,7 +99,6 @@ use proc_macro2::{Span, TokenStream};
 use syn::parse::{ParseStream, Parser};
 use syn::{parse_macro_input, Data, DeriveInput, Ident};
 use syn::spanned::Spanned;
-use proc_macro_error2::{proc_macro_error, Diagnostic, Level};
 
 #[cfg(doc)]
 use {
@@ -112,18 +111,20 @@ use {
 	quote::TokenStreamExt,
 };
 
-#[proc_macro_error]
 #[proc_macro_derive(Parse, attributes(syn, parse))]
 pub fn derive_parse(item: proc_macro::TokenStream) -> proc_macro::TokenStream {
 	let input = parse_macro_input!(item as DeriveInput);
-	derive_parse_inner(input).into()
+	let errors = Errors::default();
+	let output = derive_parse_inner(input, &errors);
+	errors.finish(output).into()
 }
 
-#[proc_macro_error]
 #[proc_macro_derive(ToTokens, attributes(syn, to_tokens))]
 pub fn derive_tokens(item: proc_macro::TokenStream) -> proc_macro::TokenStream {
 	let input = parse_macro_input!(item as DeriveInput);
-	derive_tokens_inner(input).into()
+	let errors = Errors::default();
+	let output = derive_tokens_inner(input, &errors);
+	errors.finish(output).into()
 }
 
 macro_rules! q {
@@ -136,37 +137,61 @@ macro_rules! pq {
 	($a:expr=> $($b:tt)*) => { ::syn::parse_quote_spanned! { ($a).span() => $($b)* } };
 }
 
+#[derive(Default)]
+struct Errors(std::cell::RefCell<Option<syn::Error>>);
+
+impl Errors {
+	fn push(&self, error: syn::Error) {
+		match &mut *self.0.borrow_mut() {
+			Some(existing) => existing.combine(error),
+			existing @ None => *existing = Some(error),
+		}
+	}
+
+	fn finish(self, output: TokenStream) -> TokenStream {
+		match self.0.into_inner() {
+			Some(errors) => {
+				let mut tokens = errors.into_compile_error();
+				tokens.extend(output);
+				tokens
+			}
+			None => output,
+		}
+	}
+}
+
 trait Emit {
 	type T;
-	fn emit(self) -> Self::T;
+	fn emit(self, errors: &Errors) -> Self::T;
 }
 impl Emit for syn::Error {
 	type T = ();
-	fn emit(self) {
-		self.span().error(&self.to_string()).emit();
+	fn emit(self, errors: &Errors) {
+		// Preserve the old PME2 conversion, which kept only the first span and message.
+		errors.push(syn::Error::new(self.span(), self.to_string()));
 	}
 }
 impl<T> Emit for Result<T, syn::Error> {
 	type T = Option<T>;
-	fn emit(self) -> Option<T> {
+	fn emit(self, errors: &Errors) -> Option<T> {
 		match self {
 			Ok(v) => Some(v),
-			Err(e) => { e.emit(); None }
+			Err(e) => { e.emit(errors); None }
 		}
 	}
 }
 
 trait SpanError: Spanned {
-	fn error(&self, text: &str) -> Diagnostic {
-		Diagnostic:: spanned(self.span(), Level::Error, text.to_owned())
+	fn error(&self, text: &str) -> syn::Error {
+		syn::Error::new(self.span(), text)
 	}
 }
 impl <T: Spanned> SpanError for T {}
 
-fn derive_parse_inner(input: DeriveInput) -> TokenStream {
+fn derive_parse_inner(input: DeriveInput, errors: &Errors) -> TokenStream {
 	let body = match &input.data {
 		Data::Struct(data) => {
-			derive_parse_fields(pq!{_=> Self }, input.span(), &data.fields)
+			derive_parse_fields(pq!{_=> Self }, input.span(), &data.fields, errors)
 		}
 		Data::Enum(data) => {
 			let mut prefix_expr = None::<syn::Expr>;
@@ -178,14 +203,14 @@ fn derive_parse_inner(input: DeriveInput) -> TokenStream {
 							return Ok(());
 						}
 						Err(meta.error("unrecognized key"))
-					}).emit();
+					}).emit(errors);
 				}
 			}
 
 			let mut main_body = TokenStream::new();
 			for variant in &data.variants {
 				let ident = &variant.ident;
-				let body = derive_parse_fields(pq!{ident=> Self::#ident }, variant.span(), &variant.fields);
+				let body = derive_parse_fields(pq!{ident=> Self::#ident }, variant.span(), &variant.fields, errors);
 				let mut body = q!{variant=> return #body; };
 				for attr in &variant.attrs {
 					if attr.path().is_ident("parse") {
@@ -206,7 +231,7 @@ fn derive_parse_inner(input: DeriveInput) -> TokenStream {
 								return Ok(());
 							}
 							Err(meta.error("unrecognized key"))
-						}).emit();
+						}).emit(errors);
 					}
 				}
 				main_body.extend(body)
@@ -222,8 +247,8 @@ fn derive_parse_inner(input: DeriveInput) -> TokenStream {
 			} }
 		},
 		Data::Union(_) => {
-			Span::call_site().error("unions not supported").emit();
-			q!{_=> { } }
+			Span::call_site().error("unions not supported").emit(errors);
+			q!{_=> { ::core::unreachable!() } }
 		}
 	};
 
@@ -238,23 +263,23 @@ fn derive_parse_inner(input: DeriveInput) -> TokenStream {
 	}
 }
 
-fn derive_tokens_inner(input: DeriveInput) -> TokenStream {
+fn derive_tokens_inner(input: DeriveInput, errors: &Errors) -> TokenStream {
 	let body = match &input.data {
 		Data::Struct(data) => {
-			let (pat, body) = derive_tokens_fields(pq!{_=> Self }, input.span(), &data.fields);
+			let (pat, body) = derive_tokens_fields(pq!{_=> Self }, input.span(), &data.fields, errors);
 			q!{_=> let #pat = self; #body }
 		}
 		Data::Enum(data) => {
 			let mut match_body = TokenStream::new();
 			for variant in &data.variants {
 				let ident = &variant.ident;
-				let (pat, body) = derive_tokens_fields(pq!{ident=> Self::#ident }, variant.span(), &variant.fields);
+				let (pat, body) = derive_tokens_fields(pq!{ident=> Self::#ident }, variant.span(), &variant.fields, errors);
 				match_body.extend(q!{variant=> #pat => #body, })
 			}
 			q!{_=> match self { #match_body } }
 		},
 		Data::Union(_) => {
-			Span::call_site().error("unions not supported").emit();
+			Span::call_site().error("unions not supported").emit(errors);
 			TokenStream::new()
 		}
 	};
@@ -271,10 +296,10 @@ fn derive_tokens_inner(input: DeriveInput) -> TokenStream {
 	}
 }
 
-fn derive_parse_fields(path: syn::Path, span: Span, fields: &syn::Fields) -> TokenStream {
+fn derive_parse_fields(path: syn::Path, span: Span, fields: &syn::Fields, errors: &Errors) -> TokenStream {
 	let mut defs = TokenStream::new();
 	let mut body = TokenStream::new();
-	for (member, fa, field) in named(fields) {
+	for (member, fa, field) in named(fields, errors) {
 		let stream = fa.stream.unwrap_or_else(|| pq!{field.span()=> __input });
 
 		let mut expr = match &fa.delimiter {
@@ -289,12 +314,15 @@ fn derive_parse_fields(path: syn::Path, span: Span, fields: &syn::Fields) -> Tok
 
 		for attr in &field.attrs {
 			if attr.path().is_ident("parse") {
-				if fa.delimiter.is_some() {
-					fa.delimiter.span().error("cannot do custom parsing on delimiters").emit();
+				let custom = fa.delimiter.is_none();
+				if !custom {
+					fa.delimiter.span().error("cannot do custom parsing on delimiters").emit(errors);
 				}
-				attr.parse_args_with(|input: ParseStream| {
+				let parsed = attr.parse_args_with(|input: ParseStream| {
 					let e = input.parse::<syn::Expr>()?;
-					expr = q!{e=> #stream.call(#e)?};
+					if custom {
+						expr = q!{e=> #stream.call(#e)?};
+					}
 
 					if input.is_empty() {
 						return Ok(());
@@ -306,12 +334,17 @@ fn derive_parse_fields(path: syn::Path, span: Span, fields: &syn::Fields) -> Tok
 
 					syn::meta::parser(|meta| {
 						if meta.path.is_ident("boxed") {
-							expr = q!{meta.path.span()=> ::std::boxed::Box::new(#expr)};
+							if custom {
+								expr = q!{meta.path.span()=> ::std::boxed::Box::new(#expr)};
+							}
 							return Ok(())
 						}
 						Err(meta.error("unrecognized key"))
 					}).parse2(input.parse::<TokenStream>()?)
-				}).emit();
+				}).emit(errors);
+				if custom && parsed.is_none() {
+					expr = q!{field=> ::core::unreachable!()};
+				}
 			}
 		}
 
@@ -320,13 +353,14 @@ fn derive_parse_fields(path: syn::Path, span: Span, fields: &syn::Fields) -> Tok
 	q!{span=> { #defs ::syn::Result::Ok(#path { #body }) } }
 }
 
-fn derive_tokens_fields(path: syn::Path, span: Span, fields: &syn::Fields) -> (TokenStream, TokenStream) {
+fn derive_tokens_fields(path: syn::Path, span: Span, fields: &syn::Fields, errors: &Errors) -> (TokenStream, TokenStream) {
 	let mut pat = TokenStream::new();
 	let mut body = TokenStream::new();
-	let mut iter = named(fields).peekable();
-	derive_tokens_fields_inner(&mut iter, None, &mut pat, &mut body);
+	let mut iter = named(fields, errors).peekable();
+	derive_tokens_fields_inner(&mut iter, None, &mut pat, &mut body, errors);
 	if let Some(a) = iter.next() {
-		a.2.span().error("invalid `in`").emit();
+		a.2.span().error("invalid `in`").emit(errors);
+		pat.extend(q!{a.2=> .. });
 	}
 	(q!{span=> #path { #pat } }, q!{span=> { #body } })
 }
@@ -336,6 +370,7 @@ fn derive_tokens_fields_inner(
 	stream: Option<Ident>,
 	pat: &mut TokenStream,
 	body: &mut TokenStream,
+	errors: &Errors,
 ) {
 	while let Some((member, fa, field)) = iter.next_if(|a| a.1.stream == stream) {
 		let ident = match &member {
@@ -354,7 +389,7 @@ fn derive_tokens_fields_inner(
 		let mut expr = match &fa.delimiter {
 			Some(delimiter) => {
 				let mut body = TokenStream::new();
-				derive_tokens_fields_inner(iter, Some(ident.clone()), pat, &mut body);
+				derive_tokens_fields_inner(iter, Some(ident.clone()), pat, &mut body, errors);
 				q!{delimiter=> #ident.surround(tokens, |tokens| { #body }) }
 			}
 			None => {
@@ -364,14 +399,19 @@ fn derive_tokens_fields_inner(
 
 		for attr in &field.attrs {
 			if attr.path().is_ident("to_tokens") {
-				if fa.delimiter.is_some() {
-					fa.delimiter.span().error("cannot do custom parsing on delimiters").emit();
+				let custom = fa.delimiter.is_none();
+				if !custom {
+					fa.delimiter.span().error("cannot do custom parsing on delimiters").emit(errors);
 				}
-				if let Some(e) = attr.parse_args::<syn::Expr>().emit() {
-					expr = q!{e=> {
-						let __expr: fn(&mut ::proc_macro2::TokenStream, _) = #e;
-						__expr(tokens, #ident)
-					} };
+				let parsed = attr.parse_args::<syn::Expr>().emit(errors);
+				if custom {
+					expr = match parsed {
+						Some(e) => q!{e=> {
+							let __expr: fn(&mut ::proc_macro2::TokenStream, _) = #e;
+							__expr(tokens, #ident)
+						} },
+						None => q!{field=> {}},
+					};
 				}
 			}
 		}
@@ -386,7 +426,7 @@ struct FieldAttr {
 	stream: Option<Ident>,
 }
 
-fn parse_field_attr(field: &syn::Field) -> FieldAttr {
+fn parse_field_attr(field: &syn::Field, errors: &Errors) -> FieldAttr {
 	let mut out = FieldAttr::default();
 	for attr in &field.attrs {
 		if attr.path().is_ident("syn") {
@@ -400,15 +440,16 @@ fn parse_field_attr(field: &syn::Field) -> FieldAttr {
 					return Ok(());
 				}
 				Err(meta.error("unrecognized key"))
-			}).emit();
+			}).emit(errors);
 		}
 	}
 	out
 }
 
-fn named(
-	fields: &syn::Fields
-) -> impl Iterator<Item=(syn::Member, FieldAttr, syn::Field)> + '_ {
+fn named<'a>(
+	fields: &'a syn::Fields,
+	errors: &'a Errors,
+) -> impl Iterator<Item=(syn::Member, FieldAttr, syn::Field)> + 'a {
 	fields.iter().cloned()
 		.enumerate()
 		.map(|(i, f)| (
@@ -416,7 +457,40 @@ fn named(
 				|| syn::Member::Unnamed(syn::Index { index: i as u32, span: f.span() }),
 				syn::Member::Named,
 			),
-			parse_field_attr(&f),
+			parse_field_attr(&f, errors),
 			f,
 		))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn errors_precede_generated_output() {
+		let errors = Errors::default();
+		errors.push(syn::Error::new(Span::call_site(), "first"));
+		errors.push(syn::Error::new(Span::call_site(), "second"));
+
+		let tokens = errors.finish(q!{_=> struct Generated; }).to_string();
+		let first = tokens.find("\"first\"").unwrap();
+		let second = tokens.find("\"second\"").unwrap();
+		let output = tokens.find("Generated").unwrap();
+
+		assert!(first < second);
+		assert!(second < output);
+	}
+
+	#[test]
+	fn emit_flattens_combined_syn_errors() {
+		let mut error = syn::Error::new(Span::call_site(), "first");
+		error.combine(syn::Error::new(Span::call_site(), "combined"));
+		let errors = Errors::default();
+
+		error.emit(&errors);
+
+		let tokens = errors.finish(TokenStream::new()).to_string();
+		assert!(tokens.contains("\"first\""));
+		assert!(!tokens.contains("\"combined\""));
+	}
 }

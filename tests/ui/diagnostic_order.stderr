@@ -1,0 +1,23 @@
+error: unrecognized key
+  --> tests/ui/diagnostic_order.rs:14:11
+   |
+14 |     #[syn(first_bad_key)]
+   |           ^^^^^^^^^^^^^
+
+error: cannot do custom parsing on delimiters
+  --> tests/ui/diagnostic_order.rs:15:11
+   |
+15 |     #[syn(parenthesized)]
+   |           ^^^^^^^^^^^^^
+
+error: unrecognized key
+  --> tests/ui/diagnostic_order.rs:18:11
+   |
+18 |     #[syn(second_bad_key)]
+   |           ^^^^^^^^^^^^^^
+
+error: cannot do custom parsing on delimiters
+  --> tests/ui/diagnostic_order.rs:19:11
+   |
+19 |     #[syn(bracketed)]
+   |           ^^^^^^^^^

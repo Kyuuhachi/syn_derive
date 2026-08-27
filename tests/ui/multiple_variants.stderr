@@ -1,0 +1,23 @@
+error: unrecognized key
+ --> tests/ui/multiple_variants.rs:5:15
+  |
+5 |         #[syn(first_field_bad_key)]
+  |               ^^^^^^^^^^^^^^^^^^^
+
+error: unrecognized key
+ --> tests/ui/multiple_variants.rs:3:13
+  |
+3 |     #[parse(first_variant_bad_key)]
+  |             ^^^^^^^^^^^^^^^^^^^^^
+
+error: unrecognized key
+  --> tests/ui/multiple_variants.rs:10:15
+   |
+10 |         #[syn(second_field_bad_key)]
+   |               ^^^^^^^^^^^^^^^^^^^^
+
+error: unrecognized key
+ --> tests/ui/multiple_variants.rs:8:13
+  |
+8 |     #[parse(second_variant_bad_key)]
+  |             ^^^^^^^^^^^^^^^^^^^^^^
