@@ -1,0 +1,11 @@
+error: cannot do custom parsing on delimiters
+  --> tests/ui/invalid_delimiters.rs:12:11
+   |
+12 |     #[syn(parenthesized)]
+   |           ^^^^^^^^^^^^^
+
+error: cannot do custom parsing on delimiters
+  --> tests/ui/invalid_delimiters.rs:15:11
+   |
+15 |     #[syn(bracketed)]
+   |           ^^^^^^^^^

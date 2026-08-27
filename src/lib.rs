@@ -461,3 +461,36 @@ fn named<'a>(
 			f,
 		))
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn errors_precede_generated_output() {
+		let errors = Errors::default();
+		errors.push(syn::Error::new(Span::call_site(), "first"));
+		errors.push(syn::Error::new(Span::call_site(), "second"));
+
+		let tokens = errors.finish(q!{_=> struct Generated; }).to_string();
+		let first = tokens.find("\"first\"").unwrap();
+		let second = tokens.find("\"second\"").unwrap();
+		let output = tokens.find("Generated").unwrap();
+
+		assert!(first < second);
+		assert!(second < output);
+	}
+
+	#[test]
+	fn emit_flattens_combined_syn_errors() {
+		let mut error = syn::Error::new(Span::call_site(), "first");
+		error.combine(syn::Error::new(Span::call_site(), "combined"));
+		let errors = Errors::default();
+
+		error.emit(&errors);
+
+		let tokens = errors.finish(TokenStream::new()).to_string();
+		assert!(tokens.contains("\"first\""));
+		assert!(!tokens.contains("\"combined\""));
+	}
+}

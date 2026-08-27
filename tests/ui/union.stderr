@@ -1,0 +1,15 @@
+error: unions not supported
+ --> tests/ui/union.rs:1:10
+  |
+1 | #[derive(syn_derive::Parse, syn_derive::ToTokens)]
+  |          ^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the derive macro `syn_derive::Parse` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: unions not supported
+ --> tests/ui/union.rs:1:29
+  |
+1 | #[derive(syn_derive::Parse, syn_derive::ToTokens)]
+  |                             ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the derive macro `syn_derive::ToTokens` (in Nightly builds, run with -Z macro-backtrace for more info)

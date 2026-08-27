@@ -1,0 +1,5 @@
+error: invalid `in`
+ --> tests/ui/invalid_in.rs:3:5
+  |
+3 |     #[syn(in = missing)]
+  |     ^
